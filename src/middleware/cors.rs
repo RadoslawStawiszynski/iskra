@@ -58,12 +58,16 @@ impl Cors {
     }
 
     fn decorate(&self, resp: &mut Response, origin: &str) {
-        resp.headers.insert("Access-Control-Allow-Origin", self.allow_origin_value(origin));
+        resp.headers.insert(
+            "Access-Control-Allow-Origin",
+            self.allow_origin_value(origin),
+        );
         if self.origins.is_some() || self.credentials {
             resp.headers.append("Vary", "Origin");
         }
         if self.credentials {
-            resp.headers.insert("Access-Control-Allow-Credentials", "true");
+            resp.headers
+                .insert("Access-Control-Allow-Credentials", "true");
         }
     }
 }
@@ -79,28 +83,34 @@ impl Middleware for Cors {
                 r.headers.append("Vary", "Origin");
                 return r;
             }
-            let preflight =
-                req.method == Method::Options && req.header("access-control-request-method").is_some();
+            let preflight = req.method == Method::Options
+                && req.header("access-control-request-method").is_some();
             if preflight {
                 let mut r = Response::new(Status::NO_CONTENT);
                 self.decorate(&mut r, &origin);
-                r.headers.insert("Access-Control-Allow-Methods", self.methods.clone());
+                r.headers
+                    .insert("Access-Control-Allow-Methods", self.methods.clone());
                 let allow_headers = if self.headers.is_empty() {
-                    req.header("access-control-request-headers").unwrap_or("").to_string()
+                    req.header("access-control-request-headers")
+                        .unwrap_or("")
+                        .to_string()
                 } else {
                     self.headers.clone()
                 };
                 if !allow_headers.is_empty() {
-                    r.headers.insert("Access-Control-Allow-Headers", allow_headers);
+                    r.headers
+                        .insert("Access-Control-Allow-Headers", allow_headers);
                     r.headers.append("Vary", "Access-Control-Request-Headers");
                 }
-                r.headers.insert("Access-Control-Max-Age", self.max_age.to_string());
+                r.headers
+                    .insert("Access-Control-Max-Age", self.max_age.to_string());
                 return r;
             }
             let mut r = next.run(req).await;
             self.decorate(&mut r, &origin);
             if !self.expose.is_empty() {
-                r.headers.insert("Access-Control-Expose-Headers", self.expose.clone());
+                r.headers
+                    .insert("Access-Control-Expose-Headers", self.expose.clone());
             }
             r
         })

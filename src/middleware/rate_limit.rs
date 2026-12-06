@@ -49,7 +49,8 @@ impl RateLimit {
         if map.len() >= MAX_TRACKED_IPS && !map.contains_key(&ip) {
             let (rate, burst) = (self.per_second, self.burst);
             map.retain(|_, b| {
-                let refilled = b.tokens + now.saturating_duration_since(b.last).as_secs_f64() * rate;
+                let refilled =
+                    b.tokens + now.saturating_duration_since(b.last).as_secs_f64() * rate;
                 refilled < burst
             });
             if map.len() >= MAX_TRACKED_IPS {
@@ -116,7 +117,10 @@ mod tests {
         let wait = rl.check(ip, t0).unwrap_err();
         assert!(wait <= Duration::from_millis(500) && wait > Duration::ZERO);
         assert!(rl.check(other, t0).is_ok(), "buckets are per IP");
-        assert!(rl.check(ip, t0 + Duration::from_millis(600)).is_ok(), "refills over time");
+        assert!(
+            rl.check(ip, t0 + Duration::from_millis(600)).is_ok(),
+            "refills over time"
+        );
         assert!(rl.check(ip, t0 + Duration::from_millis(600)).is_err());
     }
 }

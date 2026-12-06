@@ -160,7 +160,8 @@ impl Config {
     /// Reads and parses a TOML file.
     pub fn load(path: &Path) -> io::Result<Config> {
         let text = std::fs::read_to_string(path)?;
-        Config::from_toml(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+        Config::from_toml(&text)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
     }
 
     /// Socket-level settings derived from the config.

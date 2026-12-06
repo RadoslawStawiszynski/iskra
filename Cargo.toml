@@ -47,7 +47,7 @@ tokio = { version = "1", features = ["full"] }
 
 [[example]]
 name = "json_api"
-path = "examples/json_api.rs"
+path = "examples/json_api/main.rs"
 
 [[example]]
 name = "loadgen"

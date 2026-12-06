@@ -79,7 +79,10 @@ impl Default for Router {
 }
 
 fn compile(pattern: &str) -> Vec<Seg> {
-    assert!(pattern.starts_with('/'), "route pattern must start with '/': {pattern}");
+    assert!(
+        pattern.starts_with('/'),
+        "route pattern must start with '/': {pattern}"
+    );
     let parts: Vec<&str> = pattern[1..].split('/').filter(|s| !s.is_empty()).collect();
     let mut out = Vec::new();
     for (i, p) in parts.iter().enumerate() {
@@ -87,7 +90,10 @@ fn compile(pattern: &str) -> Vec<Seg> {
             assert!(!name.is_empty(), "empty parameter name in {pattern}");
             out.push(Seg::Param(name.to_string()));
         } else if let Some(name) = p.strip_prefix('*') {
-            assert!(i == parts.len() - 1, "wildcard must be the last segment: {pattern}");
+            assert!(
+                i == parts.len() - 1,
+                "wildcard must be the last segment: {pattern}"
+            );
             let name = if name.is_empty() { "wildcard" } else { name };
             out.push(Seg::Wild(name.to_string()));
         } else {
@@ -121,7 +127,11 @@ fn match_route(segs: &[Seg], path: &[String]) -> Option<(Captures, (usize, usize
         path = &path[..path.len() - 1];
     }
     // The root path "/" splits into [""] which means "no segments".
-    let path: &[String] = if path.len() == 1 && path[0].is_empty() { &[] } else { path };
+    let path: &[String] = if path.len() == 1 && path[0].is_empty() {
+        &[]
+    } else {
+        path
+    };
     let mut caps = Vec::new();
     let mut lits = 0;
     for (i, seg) in segs.iter().enumerate() {
@@ -140,7 +150,11 @@ fn match_route(segs: &[Seg], path: &[String]) -> Option<(Captures, (usize, usize
                 caps.push((n.clone(), v.clone()));
             }
             Seg::Wild(n) => {
-                let rest = if i <= path.len() { path[i..].join("/") } else { String::new() };
+                let rest = if i <= path.len() {
+                    path[i..].join("/")
+                } else {
+                    String::new()
+                };
                 caps.push((n.clone(), rest));
                 return Some((caps, (lits, 0)));
             }
@@ -258,7 +272,8 @@ impl Router {
     async fn dispatch(&self, mut req: Request) -> Response {
         if req.path == "*" {
             if req.method == Method::Options {
-                return Response::new(Status::NO_CONTENT).header("Allow", "GET, HEAD, POST, PUT, DELETE, OPTIONS");
+                return Response::new(Status::NO_CONTENT)
+                    .header("Allow", "GET, HEAD, POST, PUT, DELETE, OPTIONS");
             }
             return Response::error(Status::BAD_REQUEST, "bad target");
         }
@@ -269,7 +284,11 @@ impl Router {
         let mut path_matched = false;
         let mut allowed: Vec<Method> = Vec::new();
         let mut best: Option<(&Route, Captures, (usize, usize))> = None;
-        let want = if req.method == Method::Head { Method::Get } else { req.method };
+        let want = if req.method == Method::Head {
+            Method::Get
+        } else {
+            req.method
+        };
         for r in &self.routes {
             let Some((caps, score)) = match_route(&r.segs, &path) else {
                 continue;
@@ -293,12 +312,19 @@ impl Router {
                 allowed.push(Method::Head);
             }
             allowed.push(Method::Options);
-            let allow = allowed.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ");
+            let allow = allowed
+                .iter()
+                .map(|m| m.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             if req.method == Method::Options {
                 return Response::new(Status::NO_CONTENT).header("Allow", allow);
             }
-            return Response::error(Status::METHOD_NOT_ALLOWED, "method not allowed for this path")
-                .header("Allow", allow);
+            return Response::error(
+                Status::METHOD_NOT_ALLOWED,
+                "method not allowed for this path",
+            )
+            .header("Allow", allow);
         }
         match &self.fallback {
             Some(f) => f(req).await,

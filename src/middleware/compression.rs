@@ -50,7 +50,11 @@ pub(crate) fn accepts_gzip(header: &str) -> bool {
         let name = parts.next().unwrap_or("").trim().to_ascii_lowercase();
         let mut q = 1.0f32;
         for p in parts {
-            if let Some(v) = p.trim().strip_prefix("q=").or_else(|| p.trim().strip_prefix("Q=")) {
+            if let Some(v) = p
+                .trim()
+                .strip_prefix("q=")
+                .or_else(|| p.trim().strip_prefix("Q="))
+            {
                 q = v.trim().parse().unwrap_or(0.0);
             }
         }
@@ -64,7 +68,10 @@ pub(crate) fn accepts_gzip(header: &str) -> bool {
 }
 
 fn gzip(data: &[u8], level: u32) -> Vec<u8> {
-    let mut enc = GzEncoder::new(Vec::with_capacity(data.len() / 2 + 32), Level::new(level.min(9)));
+    let mut enc = GzEncoder::new(
+        Vec::with_capacity(data.len() / 2 + 32),
+        Level::new(level.min(9)),
+    );
     // Writing to a Vec cannot fail.
     let _ = enc.write_all(data);
     enc.finish().unwrap_or_default()
@@ -81,7 +88,9 @@ impl Middleware for Compression {
             if !compressible(&ct) || resp.status.0 != 200 {
                 return resp;
             }
-            if !resp.headers.has_token("vary", "accept-encoding") && !resp.headers.has_token("vary", "*") {
+            if !resp.headers.has_token("vary", "accept-encoding")
+                && !resp.headers.has_token("vary", "*")
+            {
                 resp.headers.append("Vary", "Accept-Encoding");
             }
             let wanted = accept.as_deref().is_some_and(accepts_gzip);
@@ -96,7 +105,9 @@ impl Middleware for Compression {
                 Body::Bytes(b) => b,
                 Body::File { file, len } if len <= self.max_file_size => {
                     let mut buf = Vec::with_capacity(len as usize);
-                    if file.take(len).read_to_end(&mut buf).await.is_err() || buf.len() as u64 != len {
+                    if file.take(len).read_to_end(&mut buf).await.is_err()
+                        || buf.len() as u64 != len
+                    {
                         return Response::error(
                             crate::http::Status::INTERNAL_SERVER_ERROR,
                             "i/o error",

@@ -98,7 +98,11 @@ impl StaticFiles {
         let comps = match self.components(rel) {
             Ok(c) => c,
             Err(PathError::Traversal) => {
-                log::warn!("blocked traversal attempt from {}: {:?}", req.remote_addr, req.path);
+                log::warn!(
+                    "blocked traversal attempt from {}: {:?}",
+                    req.remote_addr,
+                    req.path
+                );
                 return Response::error(Status::FORBIDDEN, "forbidden");
             }
             Err(PathError::Hidden) => return not_found(),
@@ -111,7 +115,11 @@ impl StaticFiles {
             Err(e) => return io_error(&e),
         };
         if !canon.starts_with(&self.root) {
-            log::warn!("blocked symlink escape from {}: {:?}", req.remote_addr, req.path);
+            log::warn!(
+                "blocked symlink escape from {}: {:?}",
+                req.remote_addr,
+                req.path
+            );
             return Response::error(Status::FORBIDDEN, "forbidden");
         }
         let meta = match tokio::fs::metadata(&canon).await {
@@ -168,14 +176,21 @@ impl StaticFiles {
                 continue;
             }
             // Skip entries that resolve outside the root (symlink escapes).
-            let Ok(canon) = tokio::fs::canonicalize(e.path()).await else { continue };
+            let Ok(canon) = tokio::fs::canonicalize(e.path()).await else {
+                continue;
+            };
             if !canon.starts_with(&self.root) {
                 continue;
             }
-            let Ok(m) = tokio::fs::metadata(&canon).await else { continue };
+            let Ok(m) = tokio::fs::metadata(&canon).await else {
+                continue;
+            };
             entries.push((name, m.is_dir(), m.len(), m.modified().ok()));
         }
-        entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        entries.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
 
         let title = format!("/{}", comps.join("/"));
         let mut html = String::new();
@@ -185,7 +200,10 @@ impl StaticFiles {
             "<style>body{font:15px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:48rem;padding:0 1rem}\
              td{padding:.1rem 1rem .1rem 0}td:nth-child(2){text-align:right;color:#555}a{text-decoration:none}</style>",
         );
-        html.push_str(&format!("</head><body><h1>Index of {}</h1><table>", html_escape(&title)));
+        html.push_str(&format!(
+            "</head><body><h1>Index of {}</h1><table>",
+            html_escape(&title)
+        ));
         if !comps.is_empty() {
             html.push_str("<tr><td><a href=\"../\">../</a></td><td></td><td></td></tr>");
         }
@@ -193,7 +211,11 @@ impl StaticFiles {
             let href = format!("{}{}", percent_encode(&name), if is_dir { "/" } else { "" });
             let shown = format!("{}{}", name, if is_dir { "/" } else { "" });
             let when = mtime.map(httpdate::fmt_http_date).unwrap_or_default();
-            let size = if is_dir { "-".to_string() } else { human_size(size) };
+            let size = if is_dir {
+                "-".to_string()
+            } else {
+                human_size(size)
+            };
             html.push_str(&format!(
                 "<tr><td><a href=\"{}\">{}</a></td><td>{}</td><td>{}</td></tr>",
                 html_escape(&href),
@@ -220,8 +242,14 @@ impl StaticFiles {
         }
         let len = meta.len();
         let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
-        let secs = mtime.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let nanos = mtime.duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        let secs = mtime
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let nanos = mtime
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
         let etag = format!("\"{len:x}-{secs:x}{nanos:08x}\"");
         let last_modified = httpdate::fmt_http_date(UNIX_EPOCH + Duration::from_secs(secs));
 
@@ -241,7 +269,10 @@ impl StaticFiles {
             if !etag_list_matches(im, &etag, false) {
                 return base(Status::PRECONDITION_FAILED);
             }
-        } else if let Some(d) = h.get("if-unmodified-since").and_then(|v| httpdate::parse_http_date(v).ok()) {
+        } else if let Some(d) = h
+            .get("if-unmodified-since")
+            .and_then(|v| httpdate::parse_http_date(v).ok())
+        {
             if mtime_secs > d {
                 return base(Status::PRECONDITION_FAILED);
             }
@@ -250,7 +281,10 @@ impl StaticFiles {
             if etag_list_matches(inm, &etag, true) {
                 return base(Status::NOT_MODIFIED);
             }
-        } else if let Some(d) = h.get("if-modified-since").and_then(|v| httpdate::parse_http_date(v).ok()) {
+        } else if let Some(d) = h
+            .get("if-modified-since")
+            .and_then(|v| httpdate::parse_http_date(v).ok())
+        {
             if mtime_secs <= d {
                 return base(Status::NOT_MODIFIED);
             }
@@ -400,14 +434,18 @@ fn parse_range(value: &str, len: u64) -> RangeSpec {
     };
     if a.is_empty() {
         // suffix range: last n bytes
-        let Some(n) = num(b) else { return RangeSpec::Ignore };
+        let Some(n) = num(b) else {
+            return RangeSpec::Ignore;
+        };
         if n == 0 || len == 0 {
             return RangeSpec::Unsatisfiable;
         }
         let n = n.min(len);
         return RangeSpec::Satisfiable(len - n, len - 1);
     }
-    let Some(start) = num(a) else { return RangeSpec::Ignore };
+    let Some(start) = num(a) else {
+        return RangeSpec::Ignore;
+    };
     let end = if b.is_empty() {
         u64::MAX
     } else {
@@ -440,7 +478,10 @@ mod tests {
         assert_eq!(parse_range("bytes=0-1,3-4", 10), RangeSpec::Ignore);
         assert_eq!(parse_range("items=0-1", 10), RangeSpec::Ignore);
         assert_eq!(parse_range("bytes=a-b", 10), RangeSpec::Ignore);
-        assert_eq!(parse_range("bytes=99999999999999999999999-", 10), RangeSpec::Ignore);
+        assert_eq!(
+            parse_range("bytes=99999999999999999999999-", 10),
+            RangeSpec::Ignore
+        );
     }
 
     #[test]
@@ -461,6 +502,9 @@ mod tests {
         assert_eq!(s.components("a/.env"), Err(PathError::Hidden));
         assert_eq!(s.components("a//./b/"), Ok(vec!["a".into(), "b".into()]));
         let s = s.serve_dotfiles(true);
-        assert_eq!(s.components(".well-known/x"), Ok(vec![".well-known".into(), "x".into()]));
+        assert_eq!(
+            s.components(".well-known/x"),
+            Ok(vec![".well-known".into(), "x".into()])
+        );
     }
 }

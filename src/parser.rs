@@ -155,7 +155,10 @@ pub fn parse_head(buf: &[u8], limits: &Limits) -> HeadResult {
         Some(i) => i,
         None => {
             if data.len() > limits.max_request_line {
-                return Err(ParseError::new(Status::URI_TOO_LONG, "request line too long"));
+                return Err(ParseError::new(
+                    Status::URI_TOO_LONG,
+                    "request line too long",
+                ));
             }
             check_no_bare_cr(data)?;
             return Ok(None);
@@ -165,7 +168,10 @@ pub fn parse_head(buf: &[u8], limits: &Limits) -> HeadResult {
         return Err(ParseError::bad("bare LF in request line"));
     }
     if line_end - 1 > limits.max_request_line {
-        return Err(ParseError::new(Status::URI_TOO_LONG, "request line too long"));
+        return Err(ParseError::new(
+            Status::URI_TOO_LONG,
+            "request line too long",
+        ));
     }
 
     let end = match find_crlfcrlf(data) {
@@ -411,7 +417,11 @@ fn framing(h: &HeaderMap, version: Version, limits: &Limits) -> Result<Framing, 
                 "declared body exceeds limit",
             ));
         }
-        return Ok(if n == 0 { Framing::None } else { Framing::Length(n) });
+        return Ok(if n == 0 {
+            Framing::None
+        } else {
+            Framing::Length(n)
+        });
     }
     Ok(Framing::None)
 }
@@ -428,11 +438,19 @@ enum State {
     /// Fixed-length body with `n` bytes still to come.
     Length(u64),
     /// Reading hex digits of a chunk size.
-    Size { value: u64, digits: u8 },
+    Size {
+        value: u64,
+        digits: u8,
+    },
     /// Skipping a chunk extension.
-    Ext { value: u64, len: usize },
+    Ext {
+        value: u64,
+        len: usize,
+    },
     /// Saw CR after the size line, expecting LF.
-    SizeLf { value: u64 },
+    SizeLf {
+        value: u64,
+    },
     /// Inside chunk data.
     Data(u64),
     /// Expecting CR after chunk data.
@@ -440,9 +458,15 @@ enum State {
     /// Expecting LF after chunk data.
     DataLf,
     /// Inside a trailer line (`line_len == 0`: possibly the final empty line).
-    Trailer { line_len: usize, total: usize },
+    Trailer {
+        line_len: usize,
+        total: usize,
+    },
     /// Saw CR in a trailer line, expecting LF.
-    TrailerLf { line_len: usize, total: usize },
+    TrailerLf {
+        line_len: usize,
+        total: usize,
+    },
     Done,
 }
 
@@ -460,7 +484,10 @@ impl BodyDecoder {
         let state = match framing {
             Framing::None | Framing::Length(0) => State::Done,
             Framing::Length(n) => State::Length(n),
-            Framing::Chunked => State::Size { value: 0, digits: 0 },
+            Framing::Chunked => State::Size {
+                value: 0,
+                digits: 0,
+            },
         };
         BodyDecoder {
             state,
@@ -486,14 +513,22 @@ impl BodyDecoder {
                     self.push(out, &input[i..i + n])?;
                     i += n;
                     let rem = rem - n as u64;
-                    self.state = if rem == 0 { State::Done } else { State::Length(rem) };
+                    self.state = if rem == 0 {
+                        State::Done
+                    } else {
+                        State::Length(rem)
+                    };
                 }
                 State::Data(rem) => {
                     let n = (input.len() - i).min(clamp(rem));
                     self.push(out, &input[i..i + n])?;
                     i += n;
                     let rem = rem - n as u64;
-                    self.state = if rem == 0 { State::DataCr } else { State::Data(rem) };
+                    self.state = if rem == 0 {
+                        State::DataCr
+                    } else {
+                        State::Data(rem)
+                    };
                 }
                 State::Size { value, digits } => {
                     let b = next(input, &mut i);
@@ -524,7 +559,10 @@ impl BodyDecoder {
                         if len + 1 > MAX_CHUNK_EXT {
                             return Err(ParseError::bad("chunk extension too long"));
                         }
-                        self.state = State::Ext { value, len: len + 1 };
+                        self.state = State::Ext {
+                            value,
+                            len: len + 1,
+                        };
                     }
                 },
                 State::SizeLf { value } => {
@@ -532,7 +570,10 @@ impl BodyDecoder {
                         return Err(ParseError::bad("expected LF after chunk size"));
                     }
                     if value == 0 {
-                        self.state = State::Trailer { line_len: 0, total: 0 };
+                        self.state = State::Trailer {
+                            line_len: 0,
+                            total: 0,
+                        };
                     } else {
                         if value > (self.max_body - self.decoded) as u64 {
                             return Err(ParseError::new(
@@ -553,7 +594,10 @@ impl BodyDecoder {
                     if next(input, &mut i) != b'\n' {
                         return Err(ParseError::bad("expected LF after chunk data"));
                     }
-                    self.state = State::Size { value: 0, digits: 0 };
+                    self.state = State::Size {
+                        value: 0,
+                        digits: 0,
+                    };
                 }
                 State::Trailer { line_len, total } => match next(input, &mut i) {
                     b'\r' => self.state = State::TrailerLf { line_len, total },
@@ -589,7 +633,10 @@ impl BodyDecoder {
 
     fn push(&mut self, out: &mut Vec<u8>, data: &[u8]) -> Result<(), ParseError> {
         if data.len() > self.max_body - self.decoded {
-            return Err(ParseError::new(Status::PAYLOAD_TOO_LARGE, "body exceeds limit"));
+            return Err(ParseError::new(
+                Status::PAYLOAD_TOO_LARGE,
+                "body exceeds limit",
+            ));
         }
         self.decoded += data.len();
         out.extend_from_slice(data);
@@ -685,9 +732,15 @@ mod tests {
         assert_eq!(parse_head(long.as_bytes(), &l).unwrap_err().status.0, 414);
         // Detected even before the line ends.
         let partial = format!("GET /{}", "a".repeat(64));
-        assert_eq!(parse_head(partial.as_bytes(), &l).unwrap_err().status.0, 414);
+        assert_eq!(
+            parse_head(partial.as_bytes(), &l).unwrap_err().status.0,
+            414
+        );
 
-        let big = format!("GET / HTTP/1.1\r\nHost: x\r\nX: {}\r\n\r\n", "a".repeat(200));
+        let big = format!(
+            "GET / HTTP/1.1\r\nHost: x\r\nX: {}\r\n\r\n",
+            "a".repeat(200)
+        );
         assert_eq!(parse_head(big.as_bytes(), &l).unwrap_err().status.0, 431);
         let many = "GET / HTTP/1.1\r\nHost: x\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n";
         assert_eq!(parse_head(many.as_bytes(), &l).unwrap_err().status.0, 431);
@@ -697,15 +750,26 @@ mod tests {
 
     #[test]
     fn smuggling_vectors_rejected() {
-        let cl_te = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let cl_te =
+            "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n";
         assert_eq!(err(cl_te), 400);
         let two_cl = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n";
         assert_eq!(err(two_cl), 400);
-        let same_cl = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\n";
+        let same_cl =
+            "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\n";
         assert_eq!(ok(same_cl).0.framing, Framing::Length(4));
-        assert_eq!(err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +4\r\n\r\n"), 400);
-        assert_eq!(err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0x4\r\n\r\n"), 400);
-        assert_eq!(err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n"), 400);
+        assert_eq!(
+            err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +4\r\n\r\n"),
+            400
+        );
+        assert_eq!(
+            err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0x4\r\n\r\n"),
+            400
+        );
+        assert_eq!(
+            err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n"),
+            400
+        );
         assert_eq!(
             err("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999999999999999\r\n\r\n"),
             400
@@ -732,13 +796,28 @@ mod tests {
 
     #[test]
     fn target_forms() {
-        assert_eq!(ok("GET http://h:80/p/q?z=1 HTTP/1.1\r\nHost: h\r\n\r\n").0.path, "/p/q");
+        assert_eq!(
+            ok("GET http://h:80/p/q?z=1 HTTP/1.1\r\nHost: h\r\n\r\n")
+                .0
+                .path,
+            "/p/q"
+        );
         assert_eq!(ok("GET http://h HTTP/1.1\r\nHost: h\r\n\r\n").0.path, "/");
-        assert_eq!(ok("GET http://h?a=b HTTP/1.1\r\nHost: h\r\n\r\n").0.query.as_deref(), Some("a=b"));
+        assert_eq!(
+            ok("GET http://h?a=b HTTP/1.1\r\nHost: h\r\n\r\n")
+                .0
+                .query
+                .as_deref(),
+            Some("a=b")
+        );
         assert_eq!(ok("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n").0.path, "*");
     }
 
-    fn decode_all(framing: Framing, input: &[u8], max: usize) -> Result<(Vec<u8>, usize, bool), ParseError> {
+    fn decode_all(
+        framing: Framing,
+        input: &[u8],
+        max: usize,
+    ) -> Result<(Vec<u8>, usize, bool), ParseError> {
         let mut d = BodyDecoder::new(framing, max);
         let mut out = Vec::new();
         let n = d.decode(input, &mut out)?;
@@ -790,6 +869,12 @@ mod tests {
 
     #[test]
     fn length_body_limit() {
-        assert_eq!(decode_all(Framing::Length(50), &[b'a'; 50], 10).unwrap_err().status.0, 413);
+        assert_eq!(
+            decode_all(Framing::Length(50), &[b'a'; 50], 10)
+                .unwrap_err()
+                .status
+                .0,
+            413
+        );
     }
 }

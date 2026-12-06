@@ -201,7 +201,11 @@ async fn read_head<S: AsyncRead + Unpin>(
     shutdown: &mut watch::Receiver<bool>,
 ) -> HeadOutcome {
     let idle_deadline = Instant::now() + ctx.config.keep_alive_timeout;
-    let mut started: Option<Instant> = if buf.is_empty() { None } else { Some(Instant::now()) };
+    let mut started: Option<Instant> = if buf.is_empty() {
+        None
+    } else {
+        Some(Instant::now())
+    };
     loop {
         match parse_head(buf, &ctx.config.limits) {
             Ok(Some((head, n))) => {
@@ -228,7 +232,8 @@ async fn read_head<S: AsyncRead + Unpin>(
                 }
             }
             Some(t0) => {
-                let left = (t0 + ctx.config.header_timeout).saturating_duration_since(Instant::now());
+                let left =
+                    (t0 + ctx.config.header_timeout).saturating_duration_since(Instant::now());
                 match timeout(left, read).await {
                     Ok(r) => r,
                     Err(_) => {
@@ -303,8 +308,12 @@ async fn read_body<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-async fn handle_connection<S>(mut io: S, peer: SocketAddr, ctx: &Ctx, mut shutdown: watch::Receiver<bool>)
-where
+async fn handle_connection<S>(
+    mut io: S,
+    peer: SocketAddr,
+    ctx: &Ctx,
+    mut shutdown: watch::Receiver<bool>,
+) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut buf = BytesMut::with_capacity(4096);
@@ -406,9 +415,13 @@ async fn write_response<S: AsyncWrite + Unpin>(
     let bodiless = status.bodiless();
     let body_len = resp.body.len();
 
-    resp.headers.insert_if_absent("Date", httpdate::fmt_http_date(std::time::SystemTime::now()));
+    resp.headers.insert_if_absent(
+        "Date",
+        httpdate::fmt_http_date(std::time::SystemTime::now()),
+    );
     if !ctx.config.server_name.is_empty() {
-        resp.headers.insert_if_absent("Server", ctx.config.server_name.clone());
+        resp.headers
+            .insert_if_absent("Server", ctx.config.server_name.clone());
     }
     if bodiless {
         resp.headers.remove("Content-Length");
@@ -416,7 +429,8 @@ async fn write_response<S: AsyncWrite + Unpin>(
         resp.body = Body::Empty;
     } else {
         // For HEAD the handler may have set Content-Length itself; otherwise derive it.
-        resp.headers.insert_if_absent("Content-Length", body_len.to_string());
+        resp.headers
+            .insert_if_absent("Content-Length", body_len.to_string());
     }
     resp.headers.remove("Connection");
     if !keep {
@@ -426,12 +440,13 @@ async fn write_response<S: AsyncWrite + Unpin>(
     }
 
     let mut head = Vec::with_capacity(256);
-    head.extend_from_slice(
-        format!("HTTP/1.1 {} {}\r\n", status.0, status.reason()).as_bytes(),
-    );
+    head.extend_from_slice(format!("HTTP/1.1 {} {}\r\n", status.0, status.reason()).as_bytes());
     for (n, v) in resp.headers.iter() {
         // Defense against response splitting from handler-provided values.
-        if n.bytes().chain(v.bytes()).any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        if n.bytes()
+            .chain(v.bytes())
+            .any(|b| b == b'\r' || b == b'\n' || b == 0)
+        {
             log::error!("dropping header with control characters: {n:?}");
             continue;
         }
@@ -462,7 +477,10 @@ async fn write_response<S: AsyncWrite + Unpin>(
                 let n = file.read(&mut chunk[..want]).await?;
                 if n == 0 {
                     // File shrank while being served: the framing is now broken.
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file truncated"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "file truncated",
+                    ));
                 }
                 timed(wt, io.write_all(&chunk[..n])).await?;
                 remaining -= n as u64;

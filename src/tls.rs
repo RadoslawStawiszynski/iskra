@@ -18,7 +18,9 @@ fn err<E: std::fmt::Display>(e: E) -> io::Error {
 }
 
 /// Generates a self-signed certificate valid for `names` (DNS names or IPs).
-pub fn self_signed(names: Vec<String>) -> io::Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
+pub fn self_signed(
+    names: Vec<String>,
+) -> io::Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
     let ck = rcgen::generate_simple_self_signed(names).map_err(err)?;
     let cert = ck.cert.der().clone();
     let key = PrivatePkcs8KeyDer::from(ck.key_pair.serialize_der());
@@ -26,7 +28,10 @@ pub fn self_signed(names: Vec<String>) -> io::Result<(Vec<CertificateDer<'static
 }
 
 /// Builds an acceptor (TLS 1.2 + 1.3, ALPN `http/1.1`) from a certificate chain and key.
-pub fn acceptor(certs: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> io::Result<TlsAcceptor> {
+pub fn acceptor(
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> io::Result<TlsAcceptor> {
     // The ring provider is deprecated upstream only because it lacks post-quantum key exchange;
     // it is fine for a demo feature and avoids the aws-lc C/CMake build.
     #[allow(deprecated)]

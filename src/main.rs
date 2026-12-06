@@ -133,16 +133,19 @@ async fn serve(args: ServeArgs) -> std::io::Result<()> {
     let addr: SocketAddr = tokio::net::lookup_host((cfg.server.host.as_str(), cfg.server.port))
         .await?
         .next()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "cannot resolve bind address"))?;
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "cannot resolve bind address",
+            )
+        })?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!(
         "serving {} on {scheme}://{} (Ctrl-C to stop)",
         cfg.files.root.display(),
         listener.local_addr()?
     );
-    server
-        .serve(listener, shutdown_signal())
-        .await
+    server.serve(listener, shutdown_signal()).await
 }
 
 /// Resolves on Ctrl-C or (unix) SIGTERM, so `systemctl stop` drains gracefully too.
