@@ -1,3 +1,5 @@
 target/
 *.log
 bench/baseline-axum/target/
+/fuzz/target/
+/fuzz/Cargo.lock

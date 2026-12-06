@@ -1,0 +1,33 @@
+# iskra serve --config iskra.example.toml
+[server]
+host = "127.0.0.1"
+port = 8080
+
+[files]
+root = "./public"
+listing = false       # HTML directory listings are opt-in
+dotfiles = false      # .env, .git ... are never served unless enabled
+cache_control = "no-cache"
+
+[limits]
+max_request_line = 8192     # 414 beyond this
+max_header_bytes = 16384    # 431
+max_headers = 100           # 431
+max_body = 1048576          # 413
+header_timeout_secs = 10    # 408
+body_timeout_secs = 30      # 408
+keep_alive_secs = 15
+max_connections = 1024
+max_requests_per_connection = 1000
+
+[middleware]
+access_log = true
+compression = true
+cors = false
+rate_limit_per_second = 0.0   # 0 = off
+rate_limit_burst = 50
+
+[tls]                          # needs: cargo build --features tls
+enabled = false                # without cert/key: self-signed, demo only
+# cert = "cert.pem"
+# key = "key.pem"

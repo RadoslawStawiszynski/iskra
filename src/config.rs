@@ -226,6 +226,12 @@ mod tests {
     }
 
     #[test]
+    fn example_config_parses() {
+        let c = Config::from_toml(include_str!("../iskra.example.toml")).unwrap();
+        assert_eq!(c.limits.max_body, 1_048_576);
+    }
+
+    #[test]
     fn unknown_keys_rejected() {
         assert!(Config::from_toml("[server]\nprot = 1\n").is_err());
         assert!(Config::from_toml("bogus = 1\n").is_err());
