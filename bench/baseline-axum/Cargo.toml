@@ -1,0 +1,17 @@
+# Reference implementation for the benchmark only (hyper-based). NOT part of Iskra.
+[package]
+name = "baseline-axum"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

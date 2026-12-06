@@ -6,9 +6,10 @@ use crate::request::Request;
 use crate::response::{Body, Response};
 use crate::util::{html_escape, percent_encode};
 use std::io;
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncSeekExt, SeekFrom};
+use tokio::io::AsyncSeekExt;
 
 /// Configuration and handler logic for serving a directory.
 #[derive(Debug, Clone)]
@@ -110,27 +111,25 @@ impl StaticFiles {
         let mut full = self.root.clone();
         full.extend(&comps);
 
-        let canon = match tokio::fs::canonicalize(&full).await {
-            Ok(c) => c,
-            Err(e) => return io_error(&e),
-        };
-        if !canon.starts_with(&self.root) {
-            log::warn!(
-                "blocked symlink escape from {}: {:?}",
-                req.remote_addr,
-                req.path
-            );
-            return Response::error(Status::FORBIDDEN, "forbidden");
+        // One blocking hop resolves, validates and opens the target.
+        let root = self.root.clone();
+        let index = req.path.ends_with('/').then(|| self.index.clone());
+        let resolved =
+            tokio::task::spawn_blocking(move || resolve_blocking(&root, &full, index)).await;
+        match resolved {
+            Ok(Ok(Resolved::Dir(dir))) => self.serve_dir(req, &dir, &comps).await,
+            Ok(Ok(Resolved::File(f))) => self.serve_file(req, f).await,
+            Ok(Err(ResolveErr::Forbidden)) => {
+                log::warn!(
+                    "blocked symlink escape from {}: {:?}",
+                    req.remote_addr,
+                    req.path
+                );
+                Response::error(Status::FORBIDDEN, "forbidden")
+            }
+            Ok(Err(ResolveErr::Io(e))) => io_error(&e),
+            Err(_) => Response::error(Status::INTERNAL_SERVER_ERROR, "i/o error"),
         }
-        let meta = match tokio::fs::metadata(&canon).await {
-            Ok(m) => m,
-            Err(e) => return io_error(&e),
-        };
-
-        if meta.is_dir() {
-            return self.serve_dir(req, &canon, &comps).await;
-        }
-        self.serve_file(req, &canon).await
     }
 
     async fn serve_dir(&self, req: &Request, dir: &Path, comps: &[String]) -> Response {
@@ -144,14 +143,7 @@ impl StaticFiles {
             }
             return Response::redirect(Status::MOVED_PERMANENTLY, &loc);
         }
-        for name in &self.index {
-            let candidate = dir.join(name);
-            if let Ok(canon) = tokio::fs::canonicalize(&candidate).await {
-                if canon.starts_with(&self.root) && canon.is_file() {
-                    return self.serve_file(req, &canon).await;
-                }
-            }
-        }
+        // Index files were already tried during resolution.
         if !self.listing {
             return Response::error(Status::FORBIDDEN, "directory listing is disabled");
         }
@@ -228,20 +220,14 @@ impl StaticFiles {
         Ok(html)
     }
 
-    async fn serve_file(&self, req: &Request, path: &Path) -> Response {
-        let mut file = match tokio::fs::File::open(path).await {
-            Ok(f) => f,
-            Err(e) => return io_error(&e),
-        };
-        let meta = match file.metadata().await {
-            Ok(m) => m,
-            Err(e) => return io_error(&e),
-        };
-        if !meta.is_file() {
-            return not_found();
-        }
-        let len = meta.len();
-        let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+    async fn serve_file(&self, req: &Request, opened: Opened) -> Response {
+        let Opened {
+            file,
+            len,
+            mtime,
+            path,
+        } = opened;
+        let path = path.as_path();
         let secs = mtime
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -314,13 +300,13 @@ impl StaticFiles {
                     let mut r = base(Status::PARTIAL_CONTENT)
                         .header("Content-Type", ctype)
                         .header("Content-Range", format!("bytes {start}-{end}/{len}"));
-                    if !head_only {
-                        if let Err(e) = file.seek(SeekFrom::Start(start)).await {
-                            return io_error(&e);
-                        }
-                        r.body = Body::File { file, len: n };
-                    } else {
+                    if head_only {
                         r.headers.insert("Content-Length", n.to_string());
+                    } else {
+                        match body_for(file, start, n).await {
+                            Ok(b) => r.body = b,
+                            Err(e) => return io_error(&e),
+                        }
                     }
                     return r;
                 }
@@ -331,10 +317,93 @@ impl StaticFiles {
         if head_only {
             r.headers.insert("Content-Length", len.to_string());
         } else {
-            r.body = Body::File { file, len };
+            match body_for(file, 0, len).await {
+                Ok(b) => r.body = b,
+                Err(e) => return io_error(&e),
+            }
         }
         r
     }
+}
+
+/// Files up to this size are read into memory in a single blocking hop.
+const SMALL_FILE: u64 = 256 * 1024;
+
+struct Opened {
+    file: std::fs::File,
+    len: u64,
+    mtime: SystemTime,
+    path: PathBuf,
+}
+
+enum Resolved {
+    Dir(PathBuf),
+    File(Opened),
+}
+
+enum ResolveErr {
+    Forbidden,
+    Io(io::Error),
+}
+
+/// Canonicalizes `full`, enforces that it stays below `root`, and opens it.
+/// With `index` set, a directory is replaced by its first existing index file.
+fn resolve_blocking(
+    root: &Path,
+    full: &Path,
+    index: Option<Vec<String>>,
+) -> Result<Resolved, ResolveErr> {
+    let canon = std::fs::canonicalize(full).map_err(ResolveErr::Io)?;
+    if !canon.starts_with(root) {
+        return Err(ResolveErr::Forbidden);
+    }
+    let meta = std::fs::metadata(&canon).map_err(ResolveErr::Io)?;
+    if meta.is_dir() {
+        for name in index.into_iter().flatten() {
+            let Ok(c) = std::fs::canonicalize(canon.join(&name)) else {
+                continue;
+            };
+            if c.starts_with(root) && c.is_file() {
+                return open_file(c).map(Resolved::File);
+            }
+        }
+        return Ok(Resolved::Dir(canon));
+    }
+    open_file(canon).map(Resolved::File)
+}
+
+fn open_file(path: PathBuf) -> Result<Opened, ResolveErr> {
+    let file = std::fs::File::open(&path).map_err(ResolveErr::Io)?;
+    let meta = file.metadata().map_err(ResolveErr::Io)?;
+    if !meta.is_file() {
+        return Err(ResolveErr::Io(io::Error::from(io::ErrorKind::NotFound)));
+    }
+    Ok(Opened {
+        len: meta.len(),
+        mtime: meta.modified().unwrap_or(UNIX_EPOCH),
+        file,
+        path,
+    })
+}
+
+/// Small ranges are read eagerly (one blocking hop); big ones are streamed.
+async fn body_for(file: std::fs::File, start: u64, n: u64) -> io::Result<Body> {
+    use std::io::{Read, Seek};
+    if n <= SMALL_FILE {
+        let buf = tokio::task::spawn_blocking(move || {
+            let mut f = file;
+            f.seek(SeekFrom::Start(start))?;
+            let mut buf = vec![0u8; n as usize];
+            f.read_exact(&mut buf)?;
+            Ok::<_, io::Error>(buf)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        return Ok(Body::Bytes(buf));
+    }
+    let mut file = tokio::fs::File::from_std(file);
+    file.seek(SeekFrom::Start(start)).await?;
+    Ok(Body::File { file, len: n })
 }
 
 fn content_type(path: &Path) -> String {
