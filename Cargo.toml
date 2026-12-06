@@ -1,0 +1,58 @@
+[package]
+name = "iskra"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "An HTTP/1.1 server written from scratch in Rust: own parser, router, middleware, static files."
+license = "MIT"
+readme = "README.md"
+keywords = ["http", "server", "http1", "async", "tokio"]
+categories = ["web-programming::http-server"]
+publish = false
+
+[lib]
+name = "iskra"
+path = "src/lib.rs"
+
+[[bin]]
+name = "iskra"
+path = "src/main.rs"
+
+[features]
+default = []
+# Optional TLS (rustls) with a runtime-generated self-signed certificate for demos.
+tls = ["dep:tokio-rustls", "dep:rcgen", "dep:rustls-pki-types"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "fs", "macros", "signal"] }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+flate2 = "1"
+mime_guess = "2"
+httpdate = "1"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "0.13", optional = true }
+rustls-pki-types = { version = "1", optional = true }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+
+[[example]]
+name = "json_api"
+path = "examples/json_api.rs"
+
+[[example]]
+name = "loadgen"
+path = "examples/loadgen.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
