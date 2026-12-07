@@ -153,3 +153,7 @@ Pomiar: `python3 bench/run.py --duration 10 --connections 1 64` (skrypt uruchami
 ## Licencja
 
 MIT, zob. `LICENSE`.
+
+### Additional Feature
+
+Additionally, a timeout can now be set for handlers via `ServerConfig::handler_timeout`. When set, a handler that does not finish within the specified duration will receive a `503 Service Unavailable` response and the connection will be closed.

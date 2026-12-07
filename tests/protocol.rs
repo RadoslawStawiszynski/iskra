@@ -125,6 +125,31 @@ async fn connection_close_and_http10() {
 }
 
 #[tokio::test]
+async fn handler_timeout_returns_503() {
+    let cfg = ServerConfig {
+        handler_timeout: Some(Duration::from_millis(100)),
+        ..Default::default()
+    };
+    let s = TestServer::start_with(app(), cfg).await;
+    let mut c = s.client().await;
+    c.send(&get("/slow")).await;
+    let r = c.read_response().await;
+    assert_eq!(r.status, 503);
+    assert_eq!(r.header("connection"), Some("close"));
+    assert!(c.is_closed(Duration::from_secs(1)).await);
+}
+
+#[tokio::test]
+async fn handler_timeout_none_by_default() {
+    let s = TestServer::start(app()).await;
+    let mut c = s.client().await;
+    c.send(&get("/slow")).await;
+    let r = c.read_response().await;
+    assert_eq!(r.status, 200);
+    assert!(!c.is_closed(Duration::from_secs(1)).await);
+}
+
+#[tokio::test]
 async fn request_bodies_length_and_chunked() {
     let s = TestServer::start(app()).await;
     let r = once(

@@ -57,6 +57,8 @@ pub struct ServerConfig {
     pub shutdown_grace: Duration,
     /// Value of the `Server` header (empty = omit).
     pub server_name: String,
+    /// Optional timeout for handler execution. If set, a handler that does not finish within the duration will be aborted and a 503 response returned.
+    pub handler_timeout: Option<Duration>,
 }
 
 impl Default for ServerConfig {
@@ -71,6 +73,7 @@ impl Default for ServerConfig {
             max_connections: 1024,
             shutdown_grace: Duration::from_secs(10),
             server_name: concat!("iskra/", env!("CARGO_PKG_VERSION")).to_string(),
+            handler_timeout: None,
         }
     }
 }
@@ -358,15 +361,30 @@ async fn handle_connection<S>(
         };
 
         let fut = ctx.router.handle(req);
-        let mut resp = match AssertUnwindSafe(fut).catch_unwind().await {
-            Ok(r) => r,
-            Err(_) => {
-                log::error!("{peer}: handler panicked");
-                Response::error(Status::INTERNAL_SERVER_ERROR, "internal error")
-            }
+        let mut timed_out = false;
+        let mut resp = match ctx.config.handler_timeout {
+            Some(dur) => match timeout(dur, AssertUnwindSafe(fut).catch_unwind()).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => {
+                    log::error!("{peer}: handler panicked");
+                    Response::error(Status::INTERNAL_SERVER_ERROR, "internal error")
+                }
+                Err(_) => {
+                    timed_out = true;
+                    Response::error(Status::SERVICE_UNAVAILABLE, "handler timed out")
+                }
+            },
+            None => match AssertUnwindSafe(fut).catch_unwind().await {
+                Ok(r) => r,
+                Err(_) => {
+                    log::error!("{peer}: handler panicked");
+                    Response::error(Status::INTERNAL_SERVER_ERROR, "internal error")
+                }
+            },
         };
 
-        let keep = wants_keep_alive
+        let keep = !timed_out
+            && wants_keep_alive
             && served < ctx.config.max_requests_per_connection
             && !*shutdown.borrow()
             && !resp.headers.has_token("connection", "close");
