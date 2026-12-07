@@ -415,10 +415,8 @@ async fn write_response<S: AsyncWrite + Unpin>(
     let bodiless = status.bodiless();
     let body_len = resp.body.len();
 
-    resp.headers.insert_if_absent(
-        "Date",
-        httpdate::fmt_http_date(std::time::SystemTime::now()),
-    );
+    resp.headers
+        .insert_if_absent("Date", crate::util::http_date_now());
     if !ctx.config.server_name.is_empty() {
         resp.headers
             .insert_if_absent("Server", ctx.config.server_name.clone());
