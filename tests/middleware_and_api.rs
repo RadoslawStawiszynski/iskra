@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use flate2::read::GzDecoder;
-use iskra::middleware::{Compression, Cors, Logger, RateLimit};
+use iskra::middleware::{Compression, Cors, Logger, RateLimit, RequestId};
 use iskra::{Response, Router, Status};
 use std::io::Read;
 
@@ -299,4 +299,61 @@ async fn json_api_crud() {
             .status,
         405
     );
+}
+
+#[tokio::test]
+async fn request_id_propagated() {
+    let router = Router::new()
+        .with(RequestId::new())
+        .get("/", |_| async { Response::text("ok") });
+    let s = TestServer::start(router).await;
+
+    // A valid X-Request-Id is echoed back.
+    let req = b"GET / HTTP/1.1\r\nHost: x\r\nX-Request-Id: abc-123._XYZ\r\n\r\n";
+    let r = once(s.addr, req).await;
+    assert_eq!(r.header("x-request-id"), Some("abc-123._XYZ"));
+
+    // An invalid ID (too long, > 128 chars) is replaced with a generated one.
+    let long_id = "a".repeat(129);
+    let req2 = format!("GET / HTTP/1.1\r\nHost: x\r\nX-Request-Id: {long_id}\r\n\r\n").into_bytes();
+    let r2 = once(s.addr, &req2).await;
+    let rid = r2
+        .header("x-request-id")
+        .expect("response must carry X-Request-Id");
+    assert_ne!(
+        rid,
+        long_id.as_str(),
+        "invalid header must not be propagated"
+    );
+    assert!(!rid.is_empty());
+
+    // An invalid ID (illegal characters) is replaced.
+    let req3 = b"GET / HTTP/1.1\r\nHost: x\r\nX-Request-Id: bad id!\r\n\r\n";
+    let r3 = once(s.addr, req3).await;
+    let rid3 = r3
+        .header("x-request-id")
+        .expect("response must carry X-Request-Id");
+    assert_ne!(rid3, "bad id!", "invalid header must not be propagated");
+}
+
+#[tokio::test]
+async fn request_id_generated_unique() {
+    let router = Router::new()
+        .with(RequestId::new())
+        .get("/", |_| async { Response::text("ok") });
+    let s = TestServer::start(router).await;
+
+    let r1 = once(s.addr, &get("/")).await;
+    let r2 = once(s.addr, &get("/")).await;
+    let id1 = r1
+        .header("x-request-id")
+        .expect("first response must carry X-Request-Id")
+        .to_string();
+    let id2 = r2
+        .header("x-request-id")
+        .expect("second response must carry X-Request-Id")
+        .to_string();
+    assert!(!id1.is_empty());
+    assert!(!id2.is_empty());
+    assert_ne!(id1, id2, "two requests must receive distinct request IDs");
 }
