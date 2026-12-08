@@ -9,7 +9,7 @@ mod request_id;
 
 pub use compression::Compression;
 pub use cors::Cors;
-pub use logger::Logger;
+pub use logger::{format_json_line, JsonLogger, Logger};
 pub use metrics::Metrics;
 pub use rate_limit::RateLimit;
 pub use request_id::RequestId;

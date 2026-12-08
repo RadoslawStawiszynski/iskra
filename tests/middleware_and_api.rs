@@ -445,6 +445,54 @@ async fn metrics_exposition_format() {
     }
 }
 
+#[test]
+fn json_log_line_is_valid_json() {
+    let line = iskra::middleware::format_json_line(
+        "2025-06-15T12:30:45Z",
+        "GET",
+        "/api/users/42",
+        200,
+        1024,
+        5678,
+        "192.168.1.10",
+    );
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["ts"], "2025-06-15T12:30:45Z");
+    assert_eq!(v["method"], "GET");
+    assert_eq!(v["path"], "/api/users/42");
+    assert_eq!(v["status"], 200);
+    assert_eq!(v["bytes"], 1024);
+    assert_eq!(v["duration_us"], 5678);
+    assert_eq!(v["peer"], "192.168.1.10");
+    // Verify types: status/bytes/duration_us are numbers, not strings.
+    assert!(v["status"].is_u64());
+    assert!(v["bytes"].is_u64());
+    assert!(v["duration_us"].is_u64());
+}
+
+#[test]
+fn json_log_escapes_path() {
+    let path = r#"he"llo\world"#;
+    let line = iskra::middleware::format_json_line(
+        "2025-01-01T00:00:00Z",
+        "GET",
+        path,
+        404,
+        0,
+        100,
+        "10.0.0.1",
+    );
+    // Must parse back to the exact original string.
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["path"], path);
+    // The raw JSON must contain escaped quote and backslash.
+    assert!(line.contains(r#"\""#), "expected escaped quote in: {line}");
+    assert!(
+        line.contains(r"\\"),
+        "expected escaped backslash in: {line}"
+    );
+}
+
 #[tokio::test]
 async fn request_id_generated_unique() {
     let router = Router::new()
