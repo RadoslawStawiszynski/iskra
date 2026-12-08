@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use flate2::read::GzDecoder;
-use iskra::middleware::{Compression, Cors, Logger, RateLimit, RequestId};
+use iskra::middleware::{Compression, Cors, Logger, Metrics, RateLimit, RequestId};
 use iskra::{Response, Router, Status};
 use std::io::Read;
 
@@ -334,6 +334,115 @@ async fn request_id_propagated() {
         .header("x-request-id")
         .expect("response must carry X-Request-Id");
     assert_ne!(rid3, "bad id!", "invalid header must not be propagated");
+}
+
+#[tokio::test]
+async fn metrics_counts_status_classes() {
+    let metrics = Metrics::new();
+    let m = metrics.clone();
+    let router = Router::new()
+        .with(m)
+        .get("/ok", |_| async { Response::text("ok") })
+        .get("/redir", |_| async {
+            Response::redirect(Status::MOVED_PERMANENTLY, "/ok")
+        })
+        .get("/err", |_| async {
+            Response::error(Status::NOT_FOUND, "nope")
+        })
+        .get("/server_err", |_| async {
+            Response::error(Status::INTERNAL_SERVER_ERROR, "boom")
+        });
+    let s = TestServer::start(router).await;
+
+    once(s.addr, &get("/ok")).await;
+    once(s.addr, &get("/redir")).await;
+    once(s.addr, &get("/err")).await;
+    once(s.addr, &get("/server_err")).await;
+
+    let rendered = metrics.render();
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"1xx\"} 0"),
+        "1xx should be 0, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"2xx\"} 1"),
+        "2xx should be 1, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"3xx\"} 1"),
+        "3xx should be 1, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"4xx\"} 1"),
+        "4xx should be 1, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"5xx\"} 1"),
+        "5xx should be 1, got:\n{rendered}"
+    );
+    assert!(rendered.contains("iskra_request_duration_seconds_count 4"));
+    assert!(rendered.contains("iskra_requests_in_flight 0"));
+}
+
+#[tokio::test]
+async fn metrics_exposition_format() {
+    let metrics = Metrics::new();
+    let m = metrics.clone();
+    let router = Router::new()
+        .with(m)
+        .get("/", |_| async { Response::text("ok") });
+    let s = TestServer::start(router).await;
+    once(s.addr, &get("/")).await;
+
+    let rendered = metrics.render();
+    for line in rendered.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Must match: name{labels}? value
+        let (metric_part, value_str) = line
+            .rsplit_once(' ')
+            .unwrap_or_else(|| panic!("line missing value: {line}"));
+        let v: f64 = value_str
+            .parse()
+            .unwrap_or_else(|_| panic!("value not numeric: {line}"));
+        assert!(v >= 0.0, "value must be non-negative: {line}");
+
+        if let Some(open) = metric_part.find('{') {
+            assert!(
+                metric_part.ends_with('}'),
+                "unclosed brace in metric name: {line}"
+            );
+            let name = &metric_part[..open];
+            assert!(!name.is_empty(), "empty metric name: {line}");
+            assert!(
+                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "invalid metric name: {line}"
+            );
+            let inner = &metric_part[open + 1..metric_part.len() - 1];
+            for pair in inner.split(',') {
+                let pair = pair.trim();
+                let eq = pair
+                    .find('=')
+                    .unwrap_or_else(|| panic!("label missing '=': {line}"));
+                let key = &pair[..eq];
+                let val = &pair[eq + 1..];
+                assert!(!key.is_empty(), "empty label key: {line}");
+                assert!(
+                    val.starts_with('"') && val.ends_with('"') && val.len() >= 2,
+                    "label value not quoted: {line}"
+                );
+            }
+        } else {
+            assert!(!metric_part.is_empty(), "empty metric name: {line}");
+            assert!(
+                metric_part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "invalid metric name: {line}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

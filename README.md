@@ -42,6 +42,23 @@ async fn main() -> std::io::Result<()> {
 
 Wzorce tras: `/users/:id`, `/files/*path` (wildcard na końcu, także zero segmentów). Literały wygrywają z `:param`, a `:param` z wildcardem. Middleware działa „cebulowo": `Router::with` — pierwszy dodany jest najbardziej zewnętrzny.
 
+Metryki Prometheus:
+
+```rust
+use iskra::middleware::Metrics;
+
+let metrics = Metrics::new();
+let m = metrics.clone();
+let app = Router::new()
+    .with(m)
+    .get("/metrics", move |_| {
+        let m = metrics.clone();
+        async move { Response::text(m.render()) }
+    });
+```
+
+Ekspozycja: `iskra_requests_total{class}`, `iskra_request_duration_seconds` (histogram), `iskra_requests_in_flight` (gauge) — format tekstowy Prometheus 0.0.4.
+
 ## Architektura
 
 ```
