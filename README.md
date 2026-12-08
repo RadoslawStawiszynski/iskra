@@ -117,6 +117,23 @@ Zaimplementowane: request-line (origin-form, absolute-form, `*` dla OPTIONS), na
 * Rate limit: token bucket per IP, ograniczona pamięć (100 tys. adresów); `X-Forwarded-For` ignorowany, chyba że włączysz `trust_forwarded_for` za własnym proxy.
 * **Znane luki**: wyścig TOCTOU między `canonicalize` a `open` (atakujący z prawem zapisu w katalogu mógłby podmienić symlink — Iskra nie jest bezpieczna dla katalogów zapisywalnych przez nieufnych użytkowników); wolny *czytelnik* odpowiedzi blokuje połączenie do timeoutu zapisu; brak limitu czasu na handler; TLS to demo — certyfikat self-signed jest generowany przy każdym starcie, a provider `ring` jest oznaczony w rustls jako przestarzały (brak post-quantum). Do produkcji: reverse proxy (nginx/Caddy) przed Iskrą. Kod nie przeszedł zewnętrznego audytu.
 
+## Zgodność z RFC 9112
+
+| Sekcja RFC | Wymaganie | Jak Iskra je spełnia | Test |
+|---|---|---|---|
+| 2.2 | CRLF line endings, no obs-fold | Rejects bare LF, rejects line folding, tolerates leading CRLF | `leading_crlf_tolerated` |
+| 3 | Request line syntax | Parses method, target, version; rejects malformed | `simple_get` |
+| 3 | Request line length | Enforces max_request_line, returns 414 | `limits_414_431` |
+| 3.2 | Host header required in HTTP/1.1 | Returns 400 if missing or duplicate | `http10_needs_no_host` |
+| 6.1 | Transfer-Encoding presence | Rejects TE with CL, accepts chunked | `smuggling_vectors_rejected` |
+| 6.3 | Content-Length and Transfer-Encoding | Rejects conflicting CL, enforces limits | `smuggling_vectors_rejected` |
+| 7.1 | Chunked transfer encoding | Parses chunked bodies correctly | `chunked_body` |
+| 7.1 | Chunked transfer encoding | Handles byte-by-byte input | `chunked_byte_by_byte` |
+| 7.1 | Chunked transfer encoding | Detects errors in chunked format | `chunked_errors` |
+| 9.3 | Persistent connections | Keeps connection alive on 200 responses | `simple_get` |
+| 9.3.2 | Pipelining | Parses multiple requests in one buffer | `incomplete_needs_more` |
+| 9.6 | Connection close | Closes on 400/500 responses | `status_mapping` |
+
 ## Testy
 
 ```sh
