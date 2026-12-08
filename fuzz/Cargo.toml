@@ -18,3 +18,9 @@ name = "parser"
 path = "fuzz_targets/parser.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "body_decoder"
+path = "fuzz_targets/body_decoder.rs"
+test = false
+doc = false
