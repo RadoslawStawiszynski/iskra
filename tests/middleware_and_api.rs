@@ -514,3 +514,49 @@ async fn request_id_generated_unique() {
     assert!(!id2.is_empty());
     assert_ne!(id1, id2, "two requests must receive distinct request IDs");
 }
+
+/// Timeout (Z05) and metrics (Z06) together: a timed-out request must still pass
+/// through every middleware, and the in-flight gauge must return to zero.
+#[tokio::test]
+async fn timeout_seen_by_metrics_and_request_id() {
+    let metrics = Metrics::new();
+    let router = Router::new()
+        .with(RequestId::new())
+        .with(metrics.clone())
+        .get("/slow", |_| async {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            Response::text("late")
+        })
+        .get("/boom", |_| async {
+            if std::hint::black_box(true) {
+                panic!("handler panic");
+            }
+            Response::text("never")
+        });
+    let cfg = iskra::ServerConfig {
+        handler_timeout: Some(std::time::Duration::from_millis(100)),
+        ..Default::default()
+    };
+    let s = TestServer::start_with(router, cfg).await;
+
+    for _ in 0..4 {
+        let r = once(s.addr, &get("/slow")).await;
+        assert_eq!(r.status, 503);
+        assert_eq!(r.header("connection"), Some("close"));
+        assert!(
+            r.header("x-request-id").is_some(),
+            "503 must carry X-Request-Id"
+        );
+    }
+    assert_eq!(once(s.addr, &get("/boom")).await.status, 500);
+
+    let rendered = metrics.render();
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"5xx\"} 4"),
+        "4 timeouts should be counted as 5xx, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_in_flight 0"),
+        "gauge must return to 0 after timeouts and a panic, got:\n{rendered}"
+    );
+}

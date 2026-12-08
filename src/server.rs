@@ -360,31 +360,18 @@ async fn handle_connection<S>(
             params: Vec::new(),
         };
 
-        let fut = ctx.router.handle(req);
-        let mut timed_out = false;
-        let mut resp = match ctx.config.handler_timeout {
-            Some(dur) => match timeout(dur, AssertUnwindSafe(fut).catch_unwind()).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(_)) => {
-                    log::error!("{peer}: handler panicked");
-                    Response::error(Status::INTERNAL_SERVER_ERROR, "internal error")
-                }
-                Err(_) => {
-                    timed_out = true;
-                    Response::error(Status::SERVICE_UNAVAILABLE, "handler timed out")
-                }
-            },
-            None => match AssertUnwindSafe(fut).catch_unwind().await {
-                Ok(r) => r,
-                Err(_) => {
-                    log::error!("{peer}: handler panicked");
-                    Response::error(Status::INTERNAL_SERVER_ERROR, "internal error")
-                }
-            },
+        let fut = ctx
+            .router
+            .handle_with_timeout(req, ctx.config.handler_timeout);
+        let mut resp = match AssertUnwindSafe(fut).catch_unwind().await {
+            Ok(r) => r,
+            Err(_) => {
+                log::error!("{peer}: handler panicked");
+                Response::error(Status::INTERNAL_SERVER_ERROR, "internal error")
+            }
         };
 
-        let keep = !timed_out
-            && wants_keep_alive
+        let keep = wants_keep_alive
             && served < ctx.config.max_requests_per_connection
             && !*shutdown.borrow()
             && !resp.headers.has_token("connection", "close");

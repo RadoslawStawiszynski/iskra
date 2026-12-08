@@ -134,13 +134,28 @@ impl Metrics {
 impl Middleware for Metrics {
     fn handle(self: Arc<Self>, req: Request, next: Next) -> BoxFuture<Response> {
         Box::pin(async move {
-            self.inner.in_flight.fetch_add(1, Ordering::Relaxed);
+            // The guard lowers the gauge even if this future is dropped or unwinds.
+            let _in_flight = InFlight::enter(&self.inner.in_flight);
             let start = Instant::now();
             let resp = next.run(req).await;
-            let elapsed = start.elapsed();
-            self.inner.in_flight.fetch_sub(1, Ordering::Relaxed);
-            self.record(resp.status.0, elapsed);
+            self.record(resp.status.0, start.elapsed());
             resp
         })
+    }
+}
+
+/// Increments the in-flight gauge on creation and decrements it on drop.
+struct InFlight<'a>(&'a AtomicI64);
+
+impl<'a> InFlight<'a> {
+    fn enter(gauge: &'a AtomicI64) -> Self {
+        gauge.fetch_add(1, Ordering::Relaxed);
+        InFlight(gauge)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
