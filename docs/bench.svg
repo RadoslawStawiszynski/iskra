@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="736" height="298" viewBox="0 0 736 298">
+  <rect width="736" height="298" fill="#ffffff"/>
+  <text x="368" y="26" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="bold" fill="#1e293b">Benchmark — req/s (oha, 64 connections)</text>
+  <text x="10" y="57" font-family="sans-serif" font-size="13" font-weight="bold" fill="#475569">GET /hello (13 B, plain text)</text>
+  <text x="150" y="80" text-anchor="end" font-family="sans-serif" font-size="12" fill="#334155">iskra</text>
+  <rect x="156" y="64" width="411" height="24" fill="#3b82f6" rx="3"/>
+  <text x="575" y="80" font-family="sans-serif" font-size="12" fill="#334155">441,874</text>
+  <text x="150" y="108" text-anchor="end" font-family="sans-serif" font-size="12" fill="#334155">axum (hyper)</text>
+  <rect x="156" y="92" width="480" height="24" fill="#ef4444" rx="3"/>
+  <text x="644" y="108" font-family="sans-serif" font-size="12" fill="#334155">515,527</text>
+  <text x="10" y="163" font-family="sans-serif" font-size="13" font-weight="bold" fill="#475569">GET /small.html (4 KB file)</text>
+  <text x="150" y="186" text-anchor="end" font-family="sans-serif" font-size="12" fill="#334155">iskra</text>
+  <rect x="156" y="170" width="103" height="24" fill="#3b82f6" rx="3"/>
+  <text x="267" y="186" font-family="sans-serif" font-size="12" fill="#334155">110,714</text>
+  <text x="150" y="214" text-anchor="end" font-family="sans-serif" font-size="12" fill="#334155">axum (hyper)</text>
+  <rect x="156" y="198" width="47" height="24" fill="#ef4444" rx="3"/>
+  <text x="211" y="214" font-family="sans-serif" font-size="12" fill="#334155">50,924</text>
+  <text x="150" y="242" text-anchor="end" font-family="sans-serif" font-size="12" fill="#334155">python http.server</text>
+  <rect x="156" y="226" width="5" height="24" fill="#22c55e" rx="3"/>
+  <text x="169" y="242" font-family="sans-serif" font-size="12" fill="#334155">4,878</text>
+</svg>

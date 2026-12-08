@@ -14,6 +14,7 @@ use crate::util::percent_decode;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A boxed, sendable future.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -32,6 +33,7 @@ pub trait Middleware: Send + Sync + 'static {
 pub struct Next {
     router: Arc<Router>,
     idx: usize,
+    timeout: Option<Duration>,
 }
 
 impl Next {
@@ -42,11 +44,23 @@ impl Next {
             let next = Next {
                 router: self.router,
                 idx: self.idx + 1,
+                timeout: self.timeout,
             };
             mw.handle(req, next)
         } else {
             let router = self.router;
-            Box::pin(async move { router.dispatch(req).await })
+            match self.timeout {
+                // The limit wraps only routing + handler, so every middleware
+                // (metrics, logs, request ids) still sees the 503.
+                Some(dur) => Box::pin(async move {
+                    match tokio::time::timeout(dur, router.dispatch(req)).await {
+                        Ok(resp) => resp,
+                        Err(_) => Response::error(Status::SERVICE_UNAVAILABLE, "handler timed out")
+                            .header("Connection", "close"),
+                    }
+                }),
+                None => Box::pin(async move { router.dispatch(req).await }),
+            }
         }
     }
 }
@@ -262,9 +276,20 @@ impl Router {
 
     /// Entry point used by the server: runs middleware, then routing.
     pub fn handle(self: &Arc<Self>, req: Request) -> BoxFuture<Response> {
+        self.handle_with_timeout(req, None)
+    }
+
+    /// Like [`Router::handle`], but limits routing + handler to `timeout`.
+    /// On expiry the chain gets `503 Service Unavailable` with `Connection: close`.
+    pub fn handle_with_timeout(
+        self: &Arc<Self>,
+        req: Request,
+        timeout: Option<Duration>,
+    ) -> BoxFuture<Response> {
         Next {
             router: self.clone(),
             idx: 0,
+            timeout,
         }
         .run(req)
     }

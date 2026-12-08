@@ -1,4 +1,7 @@
-//! Small helpers: percent-decoding, query parsing, HTML escaping.
+//! Small helpers: percent-decoding, query parsing, HTML escaping, cached Date header.
+
+use std::cell::RefCell;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Percent-decodes `s`. Returns `None` on malformed escapes (`%zz`, trailing `%`)
 /// or if the result is not valid UTF-8. `plus_as_space` is for query strings.
@@ -60,6 +63,30 @@ pub fn parse_query(q: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Returns the current time formatted as an HTTP-date (RFC 7231 §7.1.1.1).
+///
+/// The value is cached per-thread and refreshed at most once per second,
+/// so repeated calls within the same second return an identical `String`
+/// without re-formatting.
+pub(crate) fn http_date_now() -> String {
+    thread_local! {
+        static HTTP_DATE_CACHE: RefCell<(u64, String)> = const { RefCell::new((0, String::new())) };
+    }
+    HTTP_DATE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let now = SystemTime::now();
+        let secs = now
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if cache.0 != secs {
+            cache.0 = secs;
+            cache.1 = httpdate::fmt_http_date(now);
+        }
+        cache.1.clone()
+    })
+}
+
 /// Escapes text for safe inclusion in HTML.
 pub fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -107,5 +134,19 @@ mod tests {
                 ("flag".into(), "".into())
             ]
         );
+    }
+
+    #[test]
+    fn http_date_cached_within_second() {
+        let a = http_date_now();
+        let b = http_date_now();
+        assert_eq!(
+            a, b,
+            "two consecutive calls must return the same cached value"
+        );
+        // The text must be a valid HTTP-date.
+        let parsed = httpdate::parse_http_date(&a)
+            .expect("http_date_now must produce a parseable HTTP-date");
+        assert!(parsed > UNIX_EPOCH);
     }
 }

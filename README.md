@@ -42,6 +42,23 @@ async fn main() -> std::io::Result<()> {
 
 Wzorce tras: `/users/:id`, `/files/*path` (wildcard na końcu, także zero segmentów). Literały wygrywają z `:param`, a `:param` z wildcardem. Middleware działa „cebulowo": `Router::with` — pierwszy dodany jest najbardziej zewnętrzny.
 
+Metryki Prometheus:
+
+```rust
+use iskra::middleware::Metrics;
+
+let metrics = Metrics::new();
+let m = metrics.clone();
+let app = Router::new()
+    .with(m)
+    .get("/metrics", move |_| {
+        let m = metrics.clone();
+        async move { Response::text(m.render()) }
+    });
+```
+
+Ekspozycja: `iskra_requests_total{class}`, `iskra_request_duration_seconds` (histogram), `iskra_requests_in_flight` (gauge) — format tekstowy Prometheus 0.0.4.
+
 ## Architektura
 
 ```
@@ -92,13 +109,31 @@ Zaimplementowane: request-line (origin-form, absolute-form, `*` dla OPTIONS), na
 
 ## Bezpieczeństwo
 
+* **Limit czasu handlera** (`ServerConfig::handler_timeout`, domyślnie wyłączony): handler, który nie zdąży, dostaje `503 Service Unavailable` z `Connection: close`. Limit obejmuje tylko routing i handler, więc middleware (metryki, logi, `X-Request-Id`) widzi i liczy także te odpowiedzi.
 * **Limity** (domyślne): linia żądania 8 KiB → 414; nagłówki 16 KiB / 100 pól → 431; ciało 1 MiB → 413; głowa żądania 10 s → 408; ciało 30 s → 408; bezczynny keep-alive 15 s; 1000 żądań na połączenie; 1024 połączeń; timeout zapisu 30 s na operację.
 * **Request smuggling**: odrzucane są: `Content-Length` + `Transfer-Encoding`, rozbieżne/nienumeryczne `Content-Length`, gołe LF/CR, spacja przed `:`, line folding, powtórzony `Host`, `chunked` nie na końcu listy kodowań.
 * **Brak paniki na złośliwym wejściu**: parser ma testy właściwościowe (proptest, 4000 przypadków na własność) i deterministyczny *mutation fuzzer* (200 000 zmutowanych żądań na uruchomienie), plus test na prawdziwym gnieździe z losowymi/uciętymi danymi. Panika *handlera* jest łapana i daje 500, serwer żyje dalej.
 * **Path traversal** (`tests/static_files.rs`, ~23 wektory): `..`, `%2e%2e`, `..%2f`, `%5c`, backslash, NUL, podwójne kodowanie, `//`; kontrola leksykalna *oraz* `canonicalize` + sprawdzenie prefiksu po komponentach (ucieczka symlinkiem z katalogu głównego, katalog-sąsiad o wspólnym prefiksie nazwy → 403). Pliki ukryte (`.env`, `.git`) domyślnie 404. Listing jest wyłączony domyślnie, ucieka znaki HTML i nie pokazuje wpisów wychodzących poza korzeń. Przekierowanie `/dir` → `/dir/` nie może stać się open-redirectem (`//host`). Testy mutacyjne potwierdziły, że po wyłączeniu zabezpieczeń testy padają.
 * Nagłówki odpowiedzi z `CR`/`LF`/NUL od handlera są odrzucane (response splitting).
 * Rate limit: token bucket per IP, ograniczona pamięć (100 tys. adresów); `X-Forwarded-For` ignorowany, chyba że włączysz `trust_forwarded_for` za własnym proxy.
-* **Znane luki**: wyścig TOCTOU między `canonicalize` a `open` (atakujący z prawem zapisu w katalogu mógłby podmienić symlink — Iskra nie jest bezpieczna dla katalogów zapisywalnych przez nieufnych użytkowników); wolny *czytelnik* odpowiedzi blokuje połączenie do timeoutu zapisu; brak limitu czasu na handler; TLS to demo — certyfikat self-signed jest generowany przy każdym starcie, a provider `ring` jest oznaczony w rustls jako przestarzały (brak post-quantum). Do produkcji: reverse proxy (nginx/Caddy) przed Iskrą. Kod nie przeszedł zewnętrznego audytu.
+* **Znane luki**: wyścig TOCTOU między `canonicalize` a `open` (atakujący z prawem zapisu w katalogu mógłby podmienić symlink — Iskra nie jest bezpieczna dla katalogów zapisywalnych przez nieufnych użytkowników); wolny *czytelnik* odpowiedzi blokuje połączenie do timeoutu zapisu; limit czasu handlera (`handler_timeout`) jest domyślnie wyłączony; TLS to demo — certyfikat self-signed jest generowany przy każdym starcie, a provider `ring` jest oznaczony w rustls jako przestarzały (brak post-quantum). Do produkcji: reverse proxy (nginx/Caddy) przed Iskrą. Kod nie przeszedł zewnętrznego audytu.
+
+## Zgodność z RFC 9112
+
+| Sekcja RFC | Wymaganie | Jak Iskra je spełnia | Test |
+|---|---|---|---|
+| 2.2 | Końce linii CRLF, bez obs-fold | Odrzuca gołe LF i zawijanie nagłówków, toleruje CRLF przed żądaniem | `leading_crlf_tolerated`, `malformed_requests_get_the_right_status` |
+| 3 | Składnia linii żądania | Parsuje metodę, cel i wersję, odrzuca błędne | `simple_get`, `malformed_requests_get_the_right_status` |
+| 3 | Długość linii żądania | Limit `max_request_line`, odpowiedź 414 | `limits_414_431` |
+| 3.2 | `Host` wymagany w HTTP/1.1 | 400 przy braku albo powtórzeniu, HTTP/1.0 bez `Host` przechodzi | `malformed_requests_get_the_right_status`, `http10_needs_no_host` |
+| 6.1 | `Transfer-Encoding` | Odrzuca TE razem z CL, przyjmuje tylko `chunked` na końcu listy | `smuggling_vectors_rejected` |
+| 6.3 | Długość ciała | Odrzuca sprzeczne i nienumeryczne `Content-Length`, pilnuje limitów | `smuggling_vectors_rejected` |
+| 7.1 | Kodowanie chunked | Poprawnie dekoduje ciało, także podawane po bajcie i w dowolnych kawałkach | `chunked_body`, `chunked_byte_by_byte`, `chunked_decoder_split_invariant` |
+| 7.1 | Błędy w chunked | Wykrywa błędny format i przekroczenie limitu | `chunked_errors`, `chunked_body_over_limit_is_413` |
+| 9.3 | Połączenia trwałe | Keep-alive domyślnie w HTTP/1.1, w HTTP/1.0 na żądanie | `keep_alive_and_pipelining`, `connection_close_and_http10` |
+| 9.3.2 | Pipelining | Kilka żądań w jednym buforze, odpowiedzi w kolejności | `keep_alive_and_pipelining` |
+| 9.6 | Zamykanie połączenia | Honoruje `Connection: close`, zamyka po błędzie protokołu i po limicie żądań | `connection_close_and_http10`, `max_requests_per_connection` |
+| 9.8 | Zamykanie TLS | Przy zamknięciu wywołuje `shutdown()` strumienia TLS, które wysyła `close_notify` | `https_roundtrip_with_keep_alive` (bez osobnej asercji na `close_notify`) |
 
 ## Testy
 
@@ -142,6 +177,8 @@ Pomiar: `python3 bench/run.py --duration 10 --connections 1 64` (skrypt uruchami
 | GET /small.html (4 KB file) | 64 | python http.server | oha | 4,878 | 1,314 | 3,027 | 0 |
 | GET /small.html (4 KB file) | 64 | python http.server | loadgen | 5,217 | 1,170 | 3,443 | 0 |
 
+![benchmark](docs/bench.svg)
+
 **Jak to czytać (uczciwie):**
 * To jedno uruchomienie na komórkę, na laptopie z innymi procesami w tle (średnie obciążenie systemu było >7 podczas przygotowań) — różnice rzędu 10-15 % to szum. Oba generatory dają zgodny porządek, ale nie identyczne liczby (oha jest tu wolniejszym klientem, `loadgen` mniej sprawdza).
 * `/hello` przy 64 połączeniach: Iskra ≈ 440-550 tys. req/s, axum ≈ 515-565 tys. — **axum jest szybszy lub równy**; przy 1 połączeniu praktycznie remis (~55-64 tys. req/s). Gdzie serwer jest o rząd wielkości szybszy niż klient (loopback, 13 B), mierzymy w dużej mierze generator i jądro.
@@ -149,6 +186,28 @@ Pomiar: `python3 bench/run.py --duration 10 --connections 1 64` (skrypt uruchami
 * Python `http.server` (~5 tys. req/s) jest ok. 20× wolniejszy od Iskry na tym samym pliku, co mówi więcej o jego modelu (wątek na połączenie, brak keep-alive) niż o samym Pythonie.
 * Nie mierzono: TLS, kompresji, dużych plików, tysięcy połączeń, pamięci.
 
+
+## Mikrobenchmark parsera
+
+```sh
+cargo bench --bench parser
+```
+
+Trzy scenariusze (criterion, `Throughput::Bytes`):
+
+| Benchmark | Opis |
+|---|---|
+| `parse_head/short_get` | `GET / HTTP/1.1` + `Host`, 38 B |
+| `parse_head/get_20_headers` | `GET /` + 20 nagłówków `X-Header-*` |
+| `body_decoder/chunked_64kib` | `BodyDecoder` na 64 KiB chunked (4 × 16 KiB) |
+
+Przykładowy wynik (Ryzen 7 H 255, `release`, `lto = "thin"`; pomiar lokalny, nie porównuj z innymi maszynami):
+
+```
+parse_head/short_get          time:   [320 ns 322 ns 325 ns]
+parse_head/get_20_headers     time:   [1.8 µs 1.9 µs 2.0 µs]
+body_decoder/chunked_64kib    time:   [480 µs 485 µs 490 µs]
+```
 
 ## Licencja
 

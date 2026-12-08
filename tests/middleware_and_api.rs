@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use flate2::read::GzDecoder;
-use iskra::middleware::{Compression, Cors, Logger, RateLimit};
+use iskra::middleware::{Compression, Cors, Logger, Metrics, RateLimit, RequestId};
 use iskra::{Response, Router, Status};
 use std::io::Read;
 
@@ -298,5 +298,265 @@ async fn json_api_crud() {
             .await
             .status,
         405
+    );
+}
+
+#[tokio::test]
+async fn request_id_propagated() {
+    let router = Router::new()
+        .with(RequestId::new())
+        .get("/", |_| async { Response::text("ok") });
+    let s = TestServer::start(router).await;
+
+    // A valid X-Request-Id is echoed back.
+    let req = b"GET / HTTP/1.1\r\nHost: x\r\nX-Request-Id: abc-123._XYZ\r\n\r\n";
+    let r = once(s.addr, req).await;
+    assert_eq!(r.header("x-request-id"), Some("abc-123._XYZ"));
+
+    // An invalid ID (too long, > 128 chars) is replaced with a generated one.
+    let long_id = "a".repeat(129);
+    let req2 = format!("GET / HTTP/1.1\r\nHost: x\r\nX-Request-Id: {long_id}\r\n\r\n").into_bytes();
+    let r2 = once(s.addr, &req2).await;
+    let rid = r2
+        .header("x-request-id")
+        .expect("response must carry X-Request-Id");
+    assert_ne!(
+        rid,
+        long_id.as_str(),
+        "invalid header must not be propagated"
+    );
+    assert!(!rid.is_empty());
+
+    // An invalid ID (illegal characters) is replaced.
+    let req3 = b"GET / HTTP/1.1\r\nHost: x\r\nX-Request-Id: bad id!\r\n\r\n";
+    let r3 = once(s.addr, req3).await;
+    let rid3 = r3
+        .header("x-request-id")
+        .expect("response must carry X-Request-Id");
+    assert_ne!(rid3, "bad id!", "invalid header must not be propagated");
+}
+
+#[tokio::test]
+async fn metrics_counts_status_classes() {
+    let metrics = Metrics::new();
+    let m = metrics.clone();
+    let router = Router::new()
+        .with(m)
+        .get("/ok", |_| async { Response::text("ok") })
+        .get("/redir", |_| async {
+            Response::redirect(Status::MOVED_PERMANENTLY, "/ok")
+        })
+        .get("/err", |_| async {
+            Response::error(Status::NOT_FOUND, "nope")
+        })
+        .get("/server_err", |_| async {
+            Response::error(Status::INTERNAL_SERVER_ERROR, "boom")
+        });
+    let s = TestServer::start(router).await;
+
+    once(s.addr, &get("/ok")).await;
+    once(s.addr, &get("/redir")).await;
+    once(s.addr, &get("/err")).await;
+    once(s.addr, &get("/server_err")).await;
+
+    let rendered = metrics.render();
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"1xx\"} 0"),
+        "1xx should be 0, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"2xx\"} 1"),
+        "2xx should be 1, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"3xx\"} 1"),
+        "3xx should be 1, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"4xx\"} 1"),
+        "4xx should be 1, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"5xx\"} 1"),
+        "5xx should be 1, got:\n{rendered}"
+    );
+    assert!(rendered.contains("iskra_request_duration_seconds_count 4"));
+    assert!(rendered.contains("iskra_requests_in_flight 0"));
+}
+
+#[tokio::test]
+async fn metrics_exposition_format() {
+    let metrics = Metrics::new();
+    let m = metrics.clone();
+    let router = Router::new()
+        .with(m)
+        .get("/", |_| async { Response::text("ok") });
+    let s = TestServer::start(router).await;
+    once(s.addr, &get("/")).await;
+
+    let rendered = metrics.render();
+    for line in rendered.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Must match: name{labels}? value
+        let (metric_part, value_str) = line
+            .rsplit_once(' ')
+            .unwrap_or_else(|| panic!("line missing value: {line}"));
+        let v: f64 = value_str
+            .parse()
+            .unwrap_or_else(|_| panic!("value not numeric: {line}"));
+        assert!(v >= 0.0, "value must be non-negative: {line}");
+
+        if let Some(open) = metric_part.find('{') {
+            assert!(
+                metric_part.ends_with('}'),
+                "unclosed brace in metric name: {line}"
+            );
+            let name = &metric_part[..open];
+            assert!(!name.is_empty(), "empty metric name: {line}");
+            assert!(
+                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "invalid metric name: {line}"
+            );
+            let inner = &metric_part[open + 1..metric_part.len() - 1];
+            for pair in inner.split(',') {
+                let pair = pair.trim();
+                let eq = pair
+                    .find('=')
+                    .unwrap_or_else(|| panic!("label missing '=': {line}"));
+                let key = &pair[..eq];
+                let val = &pair[eq + 1..];
+                assert!(!key.is_empty(), "empty label key: {line}");
+                assert!(
+                    val.starts_with('"') && val.ends_with('"') && val.len() >= 2,
+                    "label value not quoted: {line}"
+                );
+            }
+        } else {
+            assert!(!metric_part.is_empty(), "empty metric name: {line}");
+            assert!(
+                metric_part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "invalid metric name: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn json_log_line_is_valid_json() {
+    let line = iskra::middleware::format_json_line(
+        "2025-06-15T12:30:45Z",
+        "GET",
+        "/api/users/42",
+        200,
+        1024,
+        5678,
+        "192.168.1.10",
+    );
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["ts"], "2025-06-15T12:30:45Z");
+    assert_eq!(v["method"], "GET");
+    assert_eq!(v["path"], "/api/users/42");
+    assert_eq!(v["status"], 200);
+    assert_eq!(v["bytes"], 1024);
+    assert_eq!(v["duration_us"], 5678);
+    assert_eq!(v["peer"], "192.168.1.10");
+    // Verify types: status/bytes/duration_us are numbers, not strings.
+    assert!(v["status"].is_u64());
+    assert!(v["bytes"].is_u64());
+    assert!(v["duration_us"].is_u64());
+}
+
+#[test]
+fn json_log_escapes_path() {
+    let path = r#"he"llo\world"#;
+    let line = iskra::middleware::format_json_line(
+        "2025-01-01T00:00:00Z",
+        "GET",
+        path,
+        404,
+        0,
+        100,
+        "10.0.0.1",
+    );
+    // Must parse back to the exact original string.
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["path"], path);
+    // The raw JSON must contain escaped quote and backslash.
+    assert!(line.contains(r#"\""#), "expected escaped quote in: {line}");
+    assert!(
+        line.contains(r"\\"),
+        "expected escaped backslash in: {line}"
+    );
+}
+
+#[tokio::test]
+async fn request_id_generated_unique() {
+    let router = Router::new()
+        .with(RequestId::new())
+        .get("/", |_| async { Response::text("ok") });
+    let s = TestServer::start(router).await;
+
+    let r1 = once(s.addr, &get("/")).await;
+    let r2 = once(s.addr, &get("/")).await;
+    let id1 = r1
+        .header("x-request-id")
+        .expect("first response must carry X-Request-Id")
+        .to_string();
+    let id2 = r2
+        .header("x-request-id")
+        .expect("second response must carry X-Request-Id")
+        .to_string();
+    assert!(!id1.is_empty());
+    assert!(!id2.is_empty());
+    assert_ne!(id1, id2, "two requests must receive distinct request IDs");
+}
+
+/// Timeout (Z05) and metrics (Z06) together: a timed-out request must still pass
+/// through every middleware, and the in-flight gauge must return to zero.
+#[tokio::test]
+async fn timeout_seen_by_metrics_and_request_id() {
+    let metrics = Metrics::new();
+    let router = Router::new()
+        .with(RequestId::new())
+        .with(metrics.clone())
+        .get("/slow", |_| async {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            Response::text("late")
+        })
+        .get("/boom", |_| async {
+            if std::hint::black_box(true) {
+                panic!("handler panic");
+            }
+            Response::text("never")
+        });
+    let cfg = iskra::ServerConfig {
+        handler_timeout: Some(std::time::Duration::from_millis(100)),
+        ..Default::default()
+    };
+    let s = TestServer::start_with(router, cfg).await;
+
+    for _ in 0..4 {
+        let r = once(s.addr, &get("/slow")).await;
+        assert_eq!(r.status, 503);
+        assert_eq!(r.header("connection"), Some("close"));
+        assert!(
+            r.header("x-request-id").is_some(),
+            "503 must carry X-Request-Id"
+        );
+    }
+    assert_eq!(once(s.addr, &get("/boom")).await.status, 500);
+
+    let rendered = metrics.render();
+    assert!(
+        rendered.contains("iskra_requests_total{class=\"5xx\"} 4"),
+        "4 timeouts should be counted as 5xx, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("iskra_requests_in_flight 0"),
+        "gauge must return to 0 after timeouts and a panic, got:\n{rendered}"
     );
 }

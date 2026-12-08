@@ -168,6 +168,60 @@ proptest! {
     }
 
     #[test]
+    fn chunked_decoder_split_invariant(
+        body in proptest::collection::vec(any::<u8>(), 0..4096),
+        chunk_sizes in proptest::collection::vec(1usize..512, 1..20),
+        use_ext in any::<bool>(),
+        split_seed in any::<u64>(),
+    ) {
+        // Encode the body as a chunked transfer with the given chunk sizes.
+        let mut wire = Vec::new();
+        let mut remaining = body.as_slice();
+        for &size in &chunk_sizes {
+            if remaining.is_empty() { break; }
+            let take = size.min(remaining.len());
+            wire.extend(format!("{:x}", take).bytes());
+            if use_ext { wire.extend(b";ext=1"); }
+            wire.extend(b"\r\n");
+            wire.extend_from_slice(&remaining[..take]);
+            wire.extend(b"\r\n");
+            remaining = &remaining[take..];
+        }
+        // If chunk_sizes didn't cover the whole body, emit a final chunk.
+        if !remaining.is_empty() {
+            wire.extend(format!("{:x}", remaining.len()).bytes());
+            if use_ext { wire.extend(b";ext=1"); }
+            wire.extend(b"\r\n");
+            wire.extend_from_slice(remaining);
+            wire.extend(b"\r\n");
+        }
+        // Terminator: zero-length chunk + empty trailer line.
+        wire.extend(b"0\r\n\r\n");
+        // Sentinel tail to verify the decoder stops exactly at the terminator.
+        wire.extend(b"TAIL");
+
+        // Feed the wire in pseudo-random fragments of 1..64 bytes.
+        let mut dec = BodyDecoder::new(Framing::Chunked, 1 << 20);
+        let mut out = Vec::new();
+        let mut pos = 0usize;
+        let mut s = split_seed | 1;
+        while !dec.is_done() {
+            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+            let take = 1 + (s % 64) as usize;
+            let end = (pos + take).min(wire.len());
+            if end == pos { break; }
+            let used = dec.decode(&wire[pos..end], &mut out).unwrap();
+            pos += used;
+            prop_assert!(pos <= wire.len());
+            if used == 0 { break; }
+        }
+        prop_assert!(dec.is_done());
+        prop_assert_eq!(out, body);
+        // The decoder consumed exactly up to (and including) "0\r\n\r\n".
+        prop_assert_eq!(&wire[pos..], b"TAIL");
+    }
+
+    #[test]
     fn body_decoder_survives_garbage_in_any_framing(
         data in proptest::collection::vec(any::<u8>(), 0..400),
         split in 1usize..64,

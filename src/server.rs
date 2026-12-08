@@ -57,6 +57,8 @@ pub struct ServerConfig {
     pub shutdown_grace: Duration,
     /// Value of the `Server` header (empty = omit).
     pub server_name: String,
+    /// Optional timeout for handler execution. If set, a handler that does not finish within the duration will be aborted and a 503 response returned.
+    pub handler_timeout: Option<Duration>,
 }
 
 impl Default for ServerConfig {
@@ -71,6 +73,7 @@ impl Default for ServerConfig {
             max_connections: 1024,
             shutdown_grace: Duration::from_secs(10),
             server_name: concat!("iskra/", env!("CARGO_PKG_VERSION")).to_string(),
+            handler_timeout: None,
         }
     }
 }
@@ -357,7 +360,9 @@ async fn handle_connection<S>(
             params: Vec::new(),
         };
 
-        let fut = ctx.router.handle(req);
+        let fut = ctx
+            .router
+            .handle_with_timeout(req, ctx.config.handler_timeout);
         let mut resp = match AssertUnwindSafe(fut).catch_unwind().await {
             Ok(r) => r,
             Err(_) => {
@@ -415,10 +420,8 @@ async fn write_response<S: AsyncWrite + Unpin>(
     let bodiless = status.bodiless();
     let body_len = resp.body.len();
 
-    resp.headers.insert_if_absent(
-        "Date",
-        httpdate::fmt_http_date(std::time::SystemTime::now()),
-    );
+    resp.headers
+        .insert_if_absent("Date", crate::util::http_date_now());
     if !ctx.config.server_name.is_empty() {
         resp.headers
             .insert_if_absent("Server", ctx.config.server_name.clone());
