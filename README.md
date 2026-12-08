@@ -159,6 +159,8 @@ Pomiar: `python3 bench/run.py --duration 10 --connections 1 64` (skrypt uruchami
 | GET /small.html (4 KB file) | 64 | python http.server | oha | 4,878 | 1,314 | 3,027 | 0 |
 | GET /small.html (4 KB file) | 64 | python http.server | loadgen | 5,217 | 1,170 | 3,443 | 0 |
 
+![benchmark](docs/bench.svg)
+
 **Jak to czytać (uczciwie):**
 * To jedno uruchomienie na komórkę, na laptopie z innymi procesami w tle (średnie obciążenie systemu było >7 podczas przygotowań) — różnice rzędu 10-15 % to szum. Oba generatory dają zgodny porządek, ale nie identyczne liczby (oha jest tu wolniejszym klientem, `loadgen` mniej sprawdza).
 * `/hello` przy 64 połączeniach: Iskra ≈ 440-550 tys. req/s, axum ≈ 515-565 tys. — **axum jest szybszy lub równy**; przy 1 połączeniu praktycznie remis (~55-64 tys. req/s). Gdzie serwer jest o rząd wielkości szybszy niż klient (loopback, 13 B), mierzymy w dużej mierze generator i jądro.
