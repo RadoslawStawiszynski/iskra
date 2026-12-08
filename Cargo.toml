@@ -44,6 +44,7 @@ rustls-pki-types = { version = "1", optional = true }
 proptest = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["full"] }
+criterion = "0.5"
 
 [[example]]
 name = "json_api"
@@ -60,3 +61,7 @@ codegen-units = 1
 [[example]]
 name = "bench_server"
 path = "examples/bench_server.rs"
+
+[[bench]]
+name = "parser"
+harness = false

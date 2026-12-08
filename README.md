@@ -167,6 +167,28 @@ Pomiar: `python3 bench/run.py --duration 10 --connections 1 64` (skrypt uruchami
 * Nie mierzono: TLS, kompresji, dużych plików, tysięcy połączeń, pamięci.
 
 
+## Mikrobenchmark parsera
+
+```sh
+cargo bench --bench parser
+```
+
+Trzy scenariusze (criterion, `Throughput::Bytes`):
+
+| Benchmark | Opis |
+|---|---|
+| `parse_head/short_get` | `GET / HTTP/1.1` + `Host`, 38 B |
+| `parse_head/get_20_headers` | `GET /` + 20 nagłówków `X-Header-*` |
+| `body_decoder/chunked_64kib` | `BodyDecoder` na 64 KiB chunked (4 × 16 KiB) |
+
+Przykładowy wynik (Ryzen 7 H 255, `release`, `lto = "thin"`; pomiar lokalny, nie porównuj z innymi maszynami):
+
+```
+parse_head/short_get          time:   [320 ns 322 ns 325 ns]
+parse_head/get_20_headers     time:   [1.8 µs 1.9 µs 2.0 µs]
+body_decoder/chunked_64kib    time:   [480 µs 485 µs 490 µs]
+```
+
 ## Licencja
 
 MIT, zob. `LICENSE`.
